@@ -94,6 +94,7 @@ the same paper from two backends merges to one).
 | `serply` | `SERPLY_API_KEY` | Google Scholar papers ([serply.io](https://serply.io), GET + X-Api-Key) |
 | `exa` | `EXA_API_KEY` | neural web search (exa.ai REST) |
 | `exa-mcp` | no (optional `EXA_API_KEY` raises limits) | Exa via its hosted MCP server |
+| `webrouter` | no | general web via [WebRouter](https://github.com/Nimbleway/webrouter), keyless with provider fallback (Python ≥ 3.11) |
 | `endpoint` | optional | self-hosted `web_search_endpoint` (BrowseComp-style) |
 
 A backend whose key is missing is **silently skipped**, so a list like
@@ -122,6 +123,14 @@ Keys go in the config file (`serper_api_key` / `serpbase_api_key` /
     (sent as the `x-api-key` header). It needs the MCP client:
     `pip install 'arbor-agent[mcp]'`. The plain `exa` backend hits the same
     provider over its REST API (which *does* need a key) — pick whichever fits.
+
+!!! note "WebRouter"
+    The `webrouter` backend uses the [WebRouter](https://github.com/Nimbleway/webrouter)
+    library, which tries keyless search providers in order until one answers, so
+    one provider being down or rate-limited does not empty the web results. It
+    never reads provider API keys from the environment. It needs the optional
+    package (Python ≥ 3.11): `pip install 'arbor-agent[webrouter]'`. Add it to the
+    list like any other backend, e.g. `backends: [alphaxiv, jina, webrouter]`.
 
 ---
 

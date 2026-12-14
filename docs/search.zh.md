@@ -81,6 +81,7 @@ arbor idea-check "一句话描述你的假设"
 | `serply` | `SERPLY_API_KEY` | Google Scholar 论文（[serply.io](https://serply.io)，GET + X-Api-Key） |
 | `exa` | `EXA_API_KEY` | 神经网络检索（exa.ai REST） |
 | `exa-mcp` | 否（可选 `EXA_API_KEY` 提配额） | 经 Exa 托管 MCP 服务器接入 |
+| `webrouter` | 否 | 通用网页，经 [WebRouter](https://github.com/Nimbleway/webrouter) 免 key 检索并在多个提供方间自动回退（Python ≥ 3.11） |
 | `endpoint` | 可选 | 自托管 `web_search_endpoint`（BrowseComp 风格） |
 
 缺少 key 的后端会被**静默跳过**——因此像 `[alphaxiv, jina, serper]` 这样的列表在没有 `SERPER_API_KEY`
@@ -101,6 +102,12 @@ key 写在配置文件里（`serper_api_key` / `serply_api_key` / `exa_api_key` 
     托管服务器**免 key** 即可基本使用——设 `exa_api_key` 只是提配额（作为 `x-api-key` header 发送）。
     它需要 MCP 客户端：`pip install 'arbor-agent[mcp]'`。而普通的 `exa` 后端走同一家的 REST API
     （那个**需要** key）——按你的环境二选一。
+
+!!! note "WebRouter"
+    `webrouter` 后端使用 [WebRouter](https://github.com/Nimbleway/webrouter) 库：它按顺序尝试多个免 key
+    的检索提供方，直到其中一个返回结果，因此单个提供方宕机或限流不会让网页结果变空。它从不读取环境变量中的
+    提供方 API key。需要可选依赖（Python ≥ 3.11）：`pip install 'arbor-agent[webrouter]'`。像其它后端一样加入列表即可，
+    例如 `backends: [alphaxiv, jina, webrouter]`。
 
 ---
 

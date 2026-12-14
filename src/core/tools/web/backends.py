@@ -12,6 +12,8 @@ Backends:
 - ``serpbase`` — SerpBase Google SERP API (needs ``SERPBASE_API_KEY``).
 - ``serply``   — Serply Google Scholar API (papers; needs ``SERPLY_API_KEY``).
 - ``exa``      — Exa REST API (needs ``EXA_API_KEY``).
+- ``webrouter`` — WebRouter keyless web search with provider fallback (optional
+  ``webrouter`` package; Python ≥ 3.11).
 - ``endpoint`` — the legacy self-hosted BrowseComp-style HTTP endpoint.
 
 ``resolve_backend_names`` / ``build_search_backends`` read a duck-typed
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from abc import ABC, abstractmethod
 from typing import Any
 from urllib.parse import quote
@@ -30,7 +33,7 @@ from urllib.parse import quote
 import requests
 
 _HTTP_TIMEOUT = (5, 30)
-_KNOWN = ("alphaxiv", "jina", "serper", "serpbase", "serply", "exa", "exa-mcp", "endpoint")
+_KNOWN = ("alphaxiv", "jina", "serper", "serpbase", "serply", "exa", "exa-mcp", "webrouter", "endpoint")
 
 
 class SearchBackend(ABC):
@@ -275,6 +278,63 @@ class JinaSearchBackend(_SyncBackend):
         return items
 
 
+class WebRouterBackend(_SyncBackend):
+    """WebRouter (https://github.com/Nimbleway/webrouter) — keyless general web search.
+
+    WebRouter tries keyless search providers in its own order until one
+    answers, so a single provider being down or rate-limited does not empty
+    the result list. The query is sent to each provider it tries. Provider API
+    keys in the environment are never read (``use_environment=False``).
+    Needs the optional ``webrouter`` package
+    (``pip install 'arbor-agent[webrouter]'``, Python ≥ 3.11).
+    """
+
+    name = "webrouter"
+
+    def __init__(self, *, timeout: float = 20.0):
+        self._timeout = timeout
+        # One router per backend, built on first use. Sharing it lets WebRouter
+        # remember a provider that just timed out or was throttled and skip it on
+        # the next queries. The lock covers creation: search() runs _sync in
+        # worker threads, so two first queries can arrive at the same time.
+        self._router: Any = None
+        self._router_lock = threading.Lock()
+
+    def _get_router(self) -> Any:
+        if self._router is None:
+            with self._router_lock:
+                if self._router is None:
+                    try:
+                        from web_router import WebRouter
+                    except ImportError as exc:
+                        raise RuntimeError(
+                            "the webrouter backend needs the 'webrouter' package (Python >= 3.11) — "
+                            "install it with pip install 'arbor-agent[webrouter]'"
+                        ) from exc
+                    # use_environment=False: never read provider keys from the environment.
+                    self._router = WebRouter(use_environment=False)
+        return self._router
+
+    def _sync(self, query: str, max_results: int) -> list[dict]:
+        response = self._get_router().search(
+            query,
+            max_results=max(1, min(int(max_results), 50)),
+            timeout=self._timeout,
+            data_apis=False,
+        )
+        items: list[dict] = []
+        for r in (getattr(response, "results", None) or [])[:max_results]:
+            url = getattr(r, "url", "") or ""
+            if not url:
+                continue
+            items.append({
+                "url": url,
+                "title": getattr(r, "title", "") or "No Title",
+                "snippets": getattr(r, "description", "") or (getattr(r, "content", "") or "")[:300],
+            })
+        return items
+
+
 class AlphaXivBackend(SearchBackend):
     """Public alphaXiv paper search via the alphaxiv SDK (keyless, native async)."""
 
@@ -481,7 +541,7 @@ def resolve_backend_names(sc: Any) -> list[str]:
         if n == "exa" and not _exa_key(sc):
             continue
         # exa-mcp is keyless (the hosted server works without a key); an
-        # optional Exa key just raises limits.
+        # optional Exa key just raises limits. webrouter is keyless.
         usable.append(n)
     return list(dict.fromkeys(usable))
 
@@ -510,6 +570,8 @@ def build_search_backends(sc: Any) -> list[SearchBackend]:
             out.append(ExaMcpBackend(
                 api_key=_exa_key(sc), url=getattr(sc, "exa_mcp_url", None)
             ))
+        elif n == "webrouter":
+            out.append(WebRouterBackend())
         elif n == "endpoint":
             out.append(EndpointBackend(
                 endpoint_url=sc.web_search_endpoint,

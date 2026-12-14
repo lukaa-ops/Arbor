@@ -46,6 +46,11 @@ docs = [
 mcp = [
     "mcp>=1.2.0",
 ]
+# `webrouter` search backend: keyless web search with provider fallback.
+# Optional; WebRouter needs Python >= 3.11, so it is gated by a marker.
+webrouter = [
+    "webrouter>=0.18,<0.19; python_version >= '3.11'",
+]
 
 [project.scripts]
 arbor = "arbor.cli.app:main"

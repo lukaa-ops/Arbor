@@ -240,7 +240,7 @@ search:
     `node.related_work`). `search.backends` is an ordered, merged list of
     sources; the keyless default is `[alphaxiv, jina]` (papers + general web,
     no setup), with `serper` / `serpbase` / `serply` / `exa` available behind
-    API keys and `exa-mcp` keyless (`serply` adds Google Scholar, the papers
+    API keys and `exa-mcp` / `webrouter` keyless (`serply` adds Google Scholar, the papers
     lane alphaXiv's arXiv-only index cannot reach).
     Page reading is keyless too (`visit_backend: auto`,
     via the Jina reader, with PDF support). See the **[Search & External

@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+import types
+from types import SimpleNamespace
 
 import arbor.core.tools.web.backends as B
 from arbor.coordinator.config import SearchConfig
@@ -18,6 +21,7 @@ from arbor.core.tools.web.backends import (
     SerpBaseBackend,
     SerperBackend,
     SerplyBackend,
+    WebRouterBackend,
     build_search_backends,
     resolve_backend_names,
 )
@@ -425,3 +429,102 @@ def test_exa_mcp_search_parses_tool_output(monkeypatch):
     items = asyncio.run(ExaMcpBackend().search("q", 5))
     assert items == [{"url": "https://e.com", "title": "E", "snippets": "body"}]
 
+
+
+# ── webrouter ────────────────────────────────────────────────────────────────
+
+def _fake_web_router(monkeypatch, results=None, error=None):
+    """Install a fake ``web_router`` module; return (class mock, recorded calls)."""
+    calls: dict = {}
+
+    class _Router:
+        def __init__(self, **kwargs):
+            calls["init"] = kwargs
+            calls["inits"] = calls.get("inits", 0) + 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def search(self, query, **kwargs):
+            calls["search"] = (query, kwargs)
+            if error is not None:
+                raise error
+            return SimpleNamespace(provider="fake", results=results or [])
+
+    module = types.ModuleType("web_router")
+    module.WebRouter = _Router
+    monkeypatch.setitem(sys.modules, "web_router", module)
+    return calls
+
+
+def test_webrouter_resolve_and_build_is_keyless(monkeypatch):
+    for var in ("SERPER_API_KEY", "EXA_API_KEY", "SERPBASE_API_KEY", "SERPLY_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    sc = SearchConfig(backends=["alphaxiv", "webrouter"])
+    assert resolve_backend_names(sc) == ["alphaxiv", "webrouter"]
+    assert [b.name for b in build_search_backends(sc)] == ["alphaxiv", "webrouter"]
+    assert isinstance(build_search_backends(SearchConfig(backends=["webrouter"]))[0], WebRouterBackend)
+
+
+def test_webrouter_backend_parses_and_ignores_env_keys(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "fake")
+    monkeypatch.setenv("EXA_API_KEY", "fake")
+    calls = _fake_web_router(monkeypatch, results=[
+        SimpleNamespace(url="https://a.com", title="A", description="about a", content="full a"),
+        SimpleNamespace(url="", title="no url", description="", content=""),
+        SimpleNamespace(url="https://b.com", title="", description="", content="body b"),
+    ])
+    items = asyncio.run(WebRouterBackend().search("q", 3))
+    assert items == [
+        {"url": "https://a.com", "title": "A", "snippets": "about a"},
+        {"url": "https://b.com", "title": "No Title", "snippets": "body b"},
+    ]
+    assert calls["init"] == {"use_environment": False}
+    assert calls["search"] == ("q", {"max_results": 3, "timeout": 20.0, "data_apis": False})
+
+
+def test_webrouter_backend_shares_one_router_across_queries(monkeypatch):
+    # One router per backend, so WebRouter's cooldown after a timed-out or
+    # throttled provider carries over between queries, including concurrent ones.
+    calls = _fake_web_router(monkeypatch, results=[
+        SimpleNamespace(url="https://a.com", title="A", description="", content=""),
+    ])
+    backend = WebRouterBackend()
+
+    async def run_many():
+        return await asyncio.gather(*(backend.search(f"q{i}", 3) for i in range(8)))
+
+    results = asyncio.run(run_many())
+    assert all(r == [{"url": "https://a.com", "title": "A", "snippets": ""}] for r in results)
+    assert calls["inits"] == 1
+    assert calls["init"] == {"use_environment": False}
+
+
+def test_webrouter_backend_truncates_to_max_results(monkeypatch):
+    _fake_web_router(monkeypatch, results=[
+        SimpleNamespace(url=f"https://{i}.com", title=str(i), description="", content="") for i in range(5)
+    ])
+    assert len(asyncio.run(WebRouterBackend().search("q", 2))) == 2
+
+
+def test_webrouter_backend_missing_package_raises_clear_error(monkeypatch):
+    monkeypatch.setitem(sys.modules, "web_router", None)
+    try:
+        asyncio.run(WebRouterBackend().search("q", 3))
+    except RuntimeError as exc:
+        assert "arbor-agent[webrouter]" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected RuntimeError")
+
+
+def test_websearch_tool_reports_webrouter_failure_and_keeps_others(monkeypatch):
+    _fake_web_router(monkeypatch, error=RuntimeError("all providers failed"))
+
+    ok = _FakeBackend("ok", [{"url": "https://ok.com", "title": "OK", "snippets": "fine"}])
+    tool = WebSearchTool(cwd=".", backends=[ok, WebRouterBackend()])
+    out = asyncio.run(tool.execute(query=["q"]))
+    assert "https://ok.com" in out
+    assert "webrouter" in out

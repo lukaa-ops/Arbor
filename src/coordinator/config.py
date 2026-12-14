@@ -345,6 +345,7 @@ class SearchConfig(BaseModel):
     # Ordered list of search backends to fan out across and merge. Names:
     #   "alphaxiv" (keyless papers) | "jina" (keyless web) | "serper" (key) |
     #   "serpbase" (key) | "serply" (key, Scholar papers) | "exa" (key) |
+    #   "exa-mcp" (keyless) | "webrouter" (keyless web, optional package) |
     #   "endpoint" (self-hosted web_search_endpoint).
     # When empty, the legacy fields below are mapped automatically:
     #   builtin_backend="alphaxiv" → ["alphaxiv"]; web_search_endpoint set →
